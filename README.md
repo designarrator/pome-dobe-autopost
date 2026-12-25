@@ -9,7 +9,7 @@
 ## 켜기 전에 다혜가 화면에서 누를 것
 1. 인스타 pome.dobe를 프로페셔널(크리에이터) 계정으로 전환.
 2. developers.facebook.com에서 앱 만들기 → «Instagram API(인스타그램 로그인)»과 «Threads API» 사용 사례 추가 → pome.dobe로 권한 허용 → 긴 수명 토큰 2개 받기.
-3. 깃허브 저장소 → Settings → Secrets → `IG_TOKEN` `IG_USER_ID` `THREADS_TOKEN` `THREADS_USER_ID` 붙여넣기.
+3. 깃허브 저장소 → Settings → Secrets → `IG_TOKEN` `THREADS_TOKEN` 붙여넣기(계정 번호는 토큰으로 알아서 찾음).
 4. Settings → Variables → `AUTOPOST` = `on` (끄려면 지우거나 off).
 
 토큰은 60일이면 끝난다. 끝나기 전에 다시 받아 붙여넣기.

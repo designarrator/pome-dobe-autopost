@@ -35,7 +35,7 @@ def wait(base, cid, token, field):
     raise SystemExit(f"컨테이너 시간 초과 {cid}")
 
 def post_instagram(urls, caption):
-    t, u = os.environ["IG_TOKEN"], os.environ["IG_USER_ID"]
+    t = os.environ["IG_TOKEN"]; u = os.environ.get("IG_USER_ID") or call("GET", f"{IG}/me", fields="user_id", access_token=t)["user_id"]
     kids = [call("POST", f"{IG}/{u}/media", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
     for k in kids: wait(IG, k, t, "status_code")
     c = call("POST", f"{IG}/{u}/media", media_type="CAROUSEL", children=",".join(kids), caption=caption, access_token=t)["id"]
@@ -43,7 +43,7 @@ def post_instagram(urls, caption):
     return call("POST", f"{IG}/{u}/media_publish", creation_id=c, access_token=t)["id"]
 
 def post_threads(urls, th):
-    t, u = os.environ["THREADS_TOKEN"], os.environ["THREADS_USER_ID"]
+    t = os.environ["THREADS_TOKEN"]; u = os.environ.get("THREADS_USER_ID") or call("GET", f"{TH}/me", fields="id", access_token=t)["id"]
     kids = [call("POST", f"{TH}/{u}/threads", media_type="IMAGE", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
     for k in kids: wait(TH, k, t, "status")
     c = call("POST", f"{TH}/{u}/threads", media_type="CAROUSEL", children=",".join(kids), text=th["main"], access_token=t)["id"]
