@@ -1,6 +1,7 @@
 """오늘(한국 시간) 올릴 화를 인스타·스레드에 올린다.
 기본은 시험 모드(아무것도 안 올림). AUTOPOST=on 이고 --live 일 때만 실제로 올린다.
-토큰은 환경 변수(깃허브 비밀값)에서만 읽는다: IG_TOKEN IG_USER_ID THREADS_TOKEN THREADS_USER_ID
+토큰은 환경 변수(깃허브 비밀값)에서만 읽는다: IG_TOKEN(통합 로그인 시스템 사용자 토큰) THREADS_TOKEN
+인스타는 graph.facebook.com 방식(dahey.trip과 같음). 계정 id는 포트폴리오 Palo & Alto에서 pome.dobe를 찾아 쓴다.
 """
 import json, os, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
@@ -8,7 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 IMG_BASE = os.environ.get("IMG_BASE", "https://designarrator.github.io/pome-dobe-autopost/posts")
-IG = "https://graph.instagram.com/v23.0"
+IG = "https://graph.facebook.com/v23.0"
+BIZ = os.environ.get("META_BUSINESS_ID", "129853015467516")  # Palo & Alto
+IG_NAME = os.environ.get("IG_USERNAME", "pome.dobe")
 TH = "https://graph.threads.net/v1.0"
 LIVE = "--live" in sys.argv and os.environ.get("AUTOPOST") == "on"
 day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--date=")),
@@ -34,8 +37,17 @@ def wait(base, cid, token, field):
         time.sleep(10)
     raise SystemExit(f"컨테이너 시간 초과 {cid}")
 
+def ig_user(t):
+    if os.environ.get("IG_USER_ID"): return os.environ["IG_USER_ID"]
+    for edge in ("owned_instagram_accounts", "instagram_accounts"):
+        try: rows = call("GET", f"{IG}/{BIZ}/{edge}", fields="id,username", access_token=t).get("data", [])
+        except SystemExit: continue
+        for r in rows:
+            if r.get("username") == IG_NAME: return r["id"]
+    raise SystemExit(f"포트폴리오에서 인스타 {IG_NAME}를 못 찾음")
+
 def post_instagram(urls, caption):
-    t = os.environ["IG_TOKEN"]; u = os.environ.get("IG_USER_ID") or call("GET", f"{IG}/me", fields="user_id", access_token=t)["user_id"]
+    t = os.environ["IG_TOKEN"]; u = ig_user(t)
     kids = [call("POST", f"{IG}/{u}/media", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
     for k in kids: wait(IG, k, t, "status_code")
     c = call("POST", f"{IG}/{u}/media", media_type="CAROUSEL", children=",".join(kids), caption=caption, access_token=t)["id"]
@@ -69,6 +81,16 @@ if not LIVE:
     for x in urls[:1]:
         try: print("사진 주소 확인:", urllib.request.urlopen(urllib.request.Request(x, method="HEAD"), timeout=20).status, x)
         except Exception as e: print("사진 주소 아직 안 열림:", x, e)
+    # 토큰이 있으면 읽기만 해서 연결을 확인한다(올리지 않음)
+    if os.environ.get("IG_TOKEN"):
+        try:
+            t = os.environ["IG_TOKEN"]; u = ig_user(t)
+            print("인스타 연결:", call("GET", f"{IG}/{u}", fields="username", access_token=t).get("username"),
+                  "· 오늘 올린 수", call("GET", f"{IG}/{u}/content_publishing_limit", access_token=t).get("data"))
+        except SystemExit as e: print("인스타 연결 실패:", e)
+    if os.environ.get("THREADS_TOKEN"):
+        try: print("스레드 연결:", call("GET", f"{TH}/me", fields="username", access_token=os.environ["THREADS_TOKEN"]).get("username"))
+        except SystemExit as e: print("스레드 연결 실패:", e)
     sys.exit(0)
 log.parent.mkdir(exist_ok=True)
 if "instagram" not in done:
