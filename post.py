@@ -1,9 +1,13 @@
-"""오늘(한국 시간) 올릴 화를 인스타·스레드에 올린다.
-기본은 시험 모드(아무것도 안 올림). AUTOPOST=on 이고 --live 일 때만 실제로 올린다.
+"""아직 안 올린 화 가운데 가장 앞의 것을 밤 9시~자정(한국 시간)에 하룻밤 한 화씩 올린다.
+깃허브 예약은 몇 시간씩 늦게 돈다(2026-12-26~31 여섯 번 모두 5~10시간). 그래서 날짜로 고르지 않고 순서로 고른다.
+schedule.json의 날짜는 «이날보다 먼저 올리지 않는다»는 뜻. 하루 밀리면 뒤 화도 하루씩 밀리고, 건너뛰는 화는 없다.
+  post.py          시험 모드(아무것도 안 올림, 연결만 읽어 봄)
+  post.py --wait   9시 전이고 3시간 안쪽이면 9시까지 기다린다
+  post.py --live   AUTOPOST=on 일 때만 실제로 올린다
 토큰은 환경 변수(깃허브 비밀값)에서만 읽는다: IG_TOKEN(통합 로그인 시스템 사용자 토큰) THREADS_TOKEN
 인스타는 graph.facebook.com 방식(dahey.trip과 같음). 계정 id는 포트폴리오 Palo & Alto에서 pome.dobe를 찾아 쓴다.
 """
-import json, os, sys, time, urllib.parse, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -14,8 +18,10 @@ BIZ = os.environ.get("META_BUSINESS_ID", "129853015467516")  # Palo & Alto
 IG_NAME = os.environ.get("IG_USERNAME", "pome.dobe")
 TH = "https://graph.threads.net/v1.0"
 LIVE = "--live" in sys.argv and os.environ.get("AUTOPOST") == "on"
-day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--date=")),
-           datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d"))
+OPEN_HOUR = 21                 # 밤 9시부터 자정 전까지만 올린다
+WAIT_MAX = 3 * 3600            # 이보다 일찍 온 실행은 안 기다리고 끝낸다(뒤 예약이 또 온다)
+
+def now(): return datetime.now(timezone(timedelta(hours=9)))
 
 def call(method, url, **params):
     data = urllib.parse.urlencode(params).encode()
@@ -46,56 +52,98 @@ def ig_user(t):
             if r.get("username") == IG_NAME: return r["id"]
     raise SystemExit(f"포트폴리오에서 인스타 {IG_NAME}를 못 찾음")
 
-def post_instagram(urls, caption):
+def flat(s): return re.sub(r"\s", "", s or "")[:60]
+
+def find(rows, field, text):
+    """계정에 이미 같은 글이 있으면 그 id. 기록이 사라져도 두 번 올리지 않게 계정을 직접 본다."""
+    return next((r["id"] for r in rows if flat(r.get(field)) == flat(text)), None)
+
+def ig_recent(u, t): return call("GET", f"{IG}/{u}/media", fields="id,caption", limit=25, access_token=t).get("data", [])
+def th_recent(t): return call("GET", f"{TH}/me/threads", fields="id,text", limit=25, access_token=t).get("data", [])
+
+def post_instagram(urls, post, rec, save):
     t = os.environ["IG_TOKEN"]; u = ig_user(t)
+    rec["id"] = find(ig_recent(u, t), "caption", post["ig_caption"])
+    if rec["id"]: rec["done"] = True; save(); print("인스타에 이미 있음, 안 올림"); return
     kids = [call("POST", f"{IG}/{u}/media", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
     for k in kids: wait(IG, k, t, "status_code")
-    c = call("POST", f"{IG}/{u}/media", media_type="CAROUSEL", children=",".join(kids), caption=caption, access_token=t)["id"]
+    c = call("POST", f"{IG}/{u}/media", media_type="CAROUSEL", children=",".join(kids), caption=post["ig_caption"], access_token=t)["id"]
     wait(IG, c, t, "status_code")
-    return call("POST", f"{IG}/{u}/media_publish", creation_id=c, access_token=t)["id"]
+    rec["id"] = call("POST", f"{IG}/{u}/media_publish", creation_id=c, access_token=t)["id"]
+    rec["done"] = True; save()
 
-def post_threads(urls, th):
-    t = os.environ["THREADS_TOKEN"]; u = os.environ.get("THREADS_USER_ID") or call("GET", f"{TH}/me", fields="id", access_token=t)["id"]
-    kids = [call("POST", f"{TH}/{u}/threads", media_type="IMAGE", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
-    for k in kids: wait(TH, k, t, "status")
-    c = call("POST", f"{TH}/{u}/threads", media_type="CAROUSEL", children=",".join(kids), text=th["main"], access_token=t)["id"]
-    wait(TH, c, t, "status")
-    prev = first = call("POST", f"{TH}/{u}/threads_publish", creation_id=c, access_token=t)["id"]
-    for r in th["replies"]:
-        time.sleep(20)
-        c = call("POST", f"{TH}/{u}/threads", media_type="TEXT", text=r, reply_to_id=prev, access_token=t)["id"]
+def post_threads(urls, post, rec, save):
+    t = os.environ["THREADS_TOKEN"]; th = post["threads"]
+    u = os.environ.get("THREADS_USER_ID") or call("GET", f"{TH}/me", fields="id", access_token=t)["id"]
+    if not rec.get("id"):
+        rec["id"] = find(th_recent(t), "text", th["main"])
+        if rec["id"]: rec["done"] = True; save(); print("스레드에 이미 있음, 안 올림(답글이 다 있는지는 눈으로 확인)"); return
+        kids = [call("POST", f"{TH}/{u}/threads", media_type="IMAGE", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
+        for k in kids: wait(TH, k, t, "status")
+        c = call("POST", f"{TH}/{u}/threads", media_type="CAROUSEL", children=",".join(kids), text=th["main"], access_token=t)["id"]
         wait(TH, c, t, "status")
-        prev = call("POST", f"{TH}/{u}/threads_publish", creation_id=c, access_token=t)["id"]
-    return first
+        rec["id"] = call("POST", f"{TH}/{u}/threads_publish", creation_id=c, access_token=t)["id"]
+        rec["replies"] = []; save()
+    # 답글은 하나 올릴 때마다 적어 둔다. 끊기면 다음 실행이 그다음 답글부터 잇는다.
+    for r in th["replies"][len(rec["replies"]):]:
+        time.sleep(20)
+        c = call("POST", f"{TH}/{u}/threads", media_type="TEXT", text=r, reply_to_id=(rec["replies"] or [rec["id"]])[-1], access_token=t)["id"]
+        wait(TH, c, t, "status")
+        rec["replies"].append(call("POST", f"{TH}/{u}/threads_publish", creation_id=c, access_token=t)["id"]); save()
+    rec["done"] = True; save()
 
-d = ROOT/"posts"/day
-if not (d/"post.json").exists():
-    print(day, "올릴 것 없음"); sys.exit(0)
-post = json.loads((d/"post.json").read_text())
-urls = [f"{IMG_BASE}/{day}/{p.name}" for p in sorted(d.glob("[0-9][0-9].jpg"))]
-log = ROOT/"posted"/f"{day}.json"
-done = json.loads(log.read_text()) if log.exists() else {}
-print(f"{day} {post['episode']}화 · 사진 {len(urls)}장 · 캡션 {len(post['ig_caption'])}자 · 스레드 답글 {len(post['threads']['replies'])}개")
-print("모드:", "실제로 올림" if LIVE else "시험(안 올림)", "· 이미 올린 곳:", list(done) or "없음")
-if not LIVE:
-    for x in urls[:1]:
-        try: print("사진 주소 확인:", urllib.request.urlopen(urllib.request.Request(x, method="HEAD"), timeout=20).status, x)
-        except Exception as e: print("사진 주소 아직 안 열림:", x, e)
-    # 토큰이 있으면 읽기만 해서 연결을 확인한다(올리지 않음)
-    if os.environ.get("IG_TOKEN"):
-        try:
-            t = os.environ["IG_TOKEN"]; u = ig_user(t)
-            print("인스타 연결:", call("GET", f"{IG}/{u}", fields="username", access_token=t).get("username"),
-                  "· 오늘 올린 수", call("GET", f"{IG}/{u}/content_publishing_limit", access_token=t).get("data"))
-        except SystemExit as e: print("인스타 연결 실패:", e)
-    if os.environ.get("THREADS_TOKEN"):
-        try: print("스레드 연결:", call("GET", f"{TH}/me", fields="username", access_token=os.environ["THREADS_TOKEN"]).get("username"))
-        except SystemExit as e: print("스레드 연결 실패:", e)
-    sys.exit(0)
-log.parent.mkdir(exist_ok=True)
-if "instagram" not in done:
-    done["instagram"] = post_instagram(urls, post["ig_caption"]); log.write_text(json.dumps(done))
-    print("인스타 올림", done["instagram"])
-if "threads" not in done:
-    done["threads"] = post_threads(urls, post["threads"]); log.write_text(json.dumps(done))
-    print("스레드 올림", done["threads"])
+CHANNELS = {"instagram": ("인스타", post_instagram), "threads": ("스레드", post_threads)}
+
+def log_of(n): return ROOT/"posted"/f"{n}화.json"
+def load(n): return json.loads(log_of(n).read_text()) if log_of(n).exists() else {}
+
+def pick(ch, tonight):
+    """이 채널에서 오늘 밤 올릴 (날짜, 화). 없으면 None. 채널마다 따로 세서 한쪽이 고장나도 다른 쪽은 간다."""
+    eps = sorted((d, n) for d, n in json.loads((ROOT/"schedule.json").read_text()).items() if not d.startswith("_"))
+    recs = {n: load(n).get(ch, {}) for _, n in eps}
+    if any(r.get("done") and r.get("night") == tonight for r in recs.values()): return None
+    return next(((d, n) for d, n in eps if d <= tonight and not recs[n].get("done")), None)
+
+def content(d):
+    post = json.loads((ROOT/"posts"/d/"post.json").read_text())
+    return post, [f"{IMG_BASE}/{d}/{p.name}" for p in sorted((ROOT/"posts"/d).glob("[0-9][0-9].jpg"))]
+
+def live():
+    t = now(); tonight = t.strftime("%Y-%m-%d"); failed = False
+    if t.hour < OPEN_HOUR: print(f"{t:%m/%d %H:%M} 밤 9시~자정이 아니라 안 올림"); return 0
+    for ch, (name, send) in CHANNELS.items():
+        got = pick(ch, tonight)
+        if not got: print(name, "오늘 밤 올릴 것 없음"); continue
+        d, n = got; post, urls = content(d); log = load(n); rec = log.setdefault(ch, {})
+        def save():
+            rec["night"] = tonight; log_of(n).parent.mkdir(exist_ok=True)
+            log_of(n).write_text(json.dumps(log, ensure_ascii=False, indent=1))
+        try: send(urls, post, rec, save); print(f"{name} {n}화 끝", rec["id"])
+        except (Exception, SystemExit) as e: failed = True; print(f"{name} {n}화 실패: {e}")
+    return 1 if failed else 0
+
+def check():
+    """아무것도 안 올리고 읽기만 한다."""
+    tonight = now().strftime("%Y-%m-%d")
+    for ch, (name, _) in CHANNELS.items():
+        got = pick(ch, tonight)
+        if not got: print(name, "오늘 밤 올릴 것 없음"); continue
+        post, urls = content(got[0])
+        print(f"{name} 다음 차례 {got[1]}화 · 사진 {len(urls)}장 · 캡션 {len(post['ig_caption'])}자 · 스레드 답글 {len(post['threads']['replies'])}개")
+        try: print("  사진 주소:", urllib.request.urlopen(urllib.request.Request(urls[0], method="HEAD"), timeout=20).status)
+        except Exception as e: print("  사진 주소 아직 안 열림:", urls[0], e)
+    bad = False
+    for key, name, read in (("IG_TOKEN", "인스타", lambda t: ig_recent(ig_user(t), t)), ("THREADS_TOKEN", "스레드", th_recent)):
+        if not os.environ.get(key): print(name, "토큰 없음"); continue
+        try: print(name, "연결됨 · 최근 글", len(read(os.environ[key])), "개 읽음")
+        except (Exception, SystemExit) as e: bad = True; print(name, "연결 실패:", e)
+    return 1 if bad else 0
+
+def wait_open():
+    t = now(); left = (t.replace(hour=OPEN_HOUR, minute=0, second=0, microsecond=0) - t).total_seconds()
+    tonight = t.strftime("%Y-%m-%d")
+    if 0 < left <= WAIT_MAX and any(pick(ch, tonight) for ch in CHANNELS):
+        print(f"{t:%H:%M} 도착, 9시까지 {left/60:.0f}분 기다림", flush=True); time.sleep(left + 5)
+
+if __name__ == "__main__":
+    sys.exit(wait_open() if "--wait" in sys.argv else live() if LIVE else check())
