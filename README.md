@@ -12,7 +12,7 @@
 
 ## 켜기 전
 1. 인스타 pome.dobe를 비즈니스 포트폴리오 «Palo & Alto»에 추가(프로페셔널 계정이어야 함).
-2. 메타 앱 «pome dobe autopost»에서 통합 로그인 시스템 사용자 토큰(인스타, 끝나는 날 없음)과 스레드 토큰(60일)을 받는다.
+2. 메타 앱 «pome dobe autopost»에서 시스템 사용자 «pome dobe autopost» 토큰(인스타, instagram_basic·instagram_content_publish)과 스레드 토큰을 받는다. 둘 다 60일짜리라 끝나기 전에 새로 받아 넣는다(2027-01-01에 만듦 → 3월 초 전).
 3. 저장소 Settings → Secrets에 `IG_TOKEN` `THREADS_TOKEN` 붙여넣기.
 4. Actions → «연결 확인 (안 올림)» 실행 → 둘 다 «연결됨».
 5. Settings → Variables → `AUTOPOST` = `on`.

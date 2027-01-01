@@ -17,7 +17,7 @@ class Resp(io.BytesIO):
 class World:
     """가짜 인스타·스레드 + 가짜 시계."""
     def __init__(s):
-        s.dir = Path(tempfile.mkdtemp()); s.now = None; s.n = 0; s.box = {}; s.ig = []; s.th = []; s.replies = []; s.fail = None; s.slept = 0
+        s.dir = Path(tempfile.mkdtemp()); s.now = None; s.n = 0; s.box = {}; s.ig = []; s.th = []; s.replies = []; s.fail = None; s.slept = 0; s.state = lambda url: "FINISHED"
         shutil.copy(POST, s.dir/"post.py"); shutil.copy(SRC/"schedule.json", s.dir)
         for p in (SRC/"posts").glob("*/post.json"):
             d = s.dir/"posts"/p.parent.name; d.mkdir(parents=True); shutil.copy(p, d)
@@ -29,11 +29,11 @@ class World:
         def ok(x): return Resp(json.dumps(x).encode())
         if m == "HEAD": return Resp(b"")
         if m == "GET":
-            if "instagram_accounts" in path: return ok({"data": [{"id": "IGU", "username": "pome.dobe"}]})
+            if path.endswith("/me/assigned_instagram_accounts"): return ok({"data": [{"id": "IGU", "username": "pome.dobe"}]})
             if path.endswith("/media"): return ok({"data": [{"id": i, "caption": c} for i, c in reversed(s.ig)]})
             if path.endswith("/threads"): return ok({"data": [{"id": i, "text": c} for i, c in reversed(s.th)]})
             if path.endswith("/me"): return ok({"id": "THU", "username": "pome.dobe"})
-            return ok({"status_code": "FINISHED", "status": "FINISHED", "username": "pome.dobe", "data": []})
+            st = s.state(url); return ok({"status_code": st, "status": st, "username": "pome.dobe", "data": []})
         s.n += 1; i = f"id{s.n}"
         if path.endswith("publish"):
             c = s.box[q["creation_id"]]
@@ -107,6 +107,16 @@ class T(unittest.TestCase):
         s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([], [2]))
         s.w.fail = None; s.w.run("2027-01-01 21:05")
         s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([2], [2, 3]))
+    def test_처음에_ERROR로_보여도_기다려서_올림(s):
+        seen = {}
+        def state(url):
+            k = url.split("?")[0]; seen[k] = seen.get(k, 0) + 1
+            return "ERROR" if "threads" in url and seen[k] <= 4 else "FINISHED"
+        s.w.state = state
+        s.assertEqual(s.w.run("2027-01-01 21:05"), 0); s.both([2])
+    def test_계속_ERROR면_실패로_끝남(s):
+        s.w.state = lambda url: "ERROR"
+        s.assertEqual(s.w.run("2027-01-01 21:05"), 1); s.both([])
     def test_스위치가_꺼져_있으면_안_올림(s):
         s.w.run("2026-12-31 21:05", on=False); s.both([]); s.assertEqual(s.w.n, 0)
     def test_시험_모드는_읽기만(s):

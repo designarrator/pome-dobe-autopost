@@ -5,7 +5,7 @@ schedule.json의 날짜는 «이날보다 먼저 올리지 않는다»는 뜻. �
   post.py --wait   9시 전이고 3시간 안쪽이면 9시까지 기다린다
   post.py --live   AUTOPOST=on 일 때만 실제로 올린다
 토큰은 환경 변수(깃허브 비밀값)에서만 읽는다: IG_TOKEN(통합 로그인 시스템 사용자 토큰) THREADS_TOKEN
-인스타는 graph.facebook.com 방식(dahey.trip과 같음). 계정 id는 포트폴리오 Palo & Alto에서 pome.dobe를 찾아 쓴다.
+인스타는 graph.facebook.com 방식(dahey.trip과 같음). 계정 id는 이 키(시스템 사용자)에 맡겨진 계정에서 pome.dobe를 찾아 쓴다.
 """
 import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
@@ -14,7 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 IMG_BASE = os.environ.get("IMG_BASE", "https://designarrator.github.io/pome-dobe-autopost/posts")
 IG = "https://graph.facebook.com/v23.0"
-BIZ = os.environ.get("META_BUSINESS_ID", "129853015467516")  # Palo & Alto
 IG_NAME = os.environ.get("IG_USERNAME", "pome.dobe")
 TH = "https://graph.threads.net/v1.0"
 LIVE = "--live" in sys.argv and os.environ.get("AUTOPOST") == "on"
@@ -36,21 +35,20 @@ def call(method, url, **params):
         raise SystemExit(f"API 오류 {e.code}: {e.read().decode()[:500]}")
 
 def wait(base, cid, token, field):
-    for _ in range(30):
+    for i in range(30):
         s = call("GET", f"{base}/{cid}", fields=field, access_token=token).get(field)
         if s in ("FINISHED", "PUBLISHED"): return
-        if s in ("ERROR", "EXPIRED"): raise SystemExit(f"컨테이너 실패 {cid} {s}")
+        # 스레드는 처음 10~40초 동안 ERROR로 보이다가 FINISHED가 된다(12/22 시험). 2분까지는 기다린다.
+        if s == "EXPIRED" or (s == "ERROR" and i >= 12): raise SystemExit(f"컨테이너 실패 {cid} {s}")
         time.sleep(10)
     raise SystemExit(f"컨테이너 시간 초과 {cid}")
 
 def ig_user(t):
     if os.environ.get("IG_USER_ID"): return os.environ["IG_USER_ID"]
-    for edge in ("owned_instagram_accounts", "instagram_accounts"):
-        try: rows = call("GET", f"{IG}/{BIZ}/{edge}", fields="id,username", access_token=t).get("data", [])
-        except SystemExit: continue
-        for r in rows:
-            if r.get("username") == IG_NAME: return r["id"]
-    raise SystemExit(f"포트폴리오에서 인스타 {IG_NAME}를 못 찾음")
+    # 포트폴리오 목록은 business_management 권한이 있어야 읽힌다. 키에는 그 권한을 안 줬다.
+    for r in call("GET", f"{IG}/me/assigned_instagram_accounts", fields="id,username", access_token=t).get("data", []):
+        if r.get("username") == IG_NAME: return r["id"]
+    raise SystemExit(f"이 키에 인스타 {IG_NAME}가 맡겨져 있지 않음")
 
 def flat(s): return re.sub(r"\s", "", s or "")[:60]
 
