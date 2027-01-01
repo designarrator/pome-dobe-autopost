@@ -18,9 +18,17 @@ class World:
     """가짜 인스타·스레드 + 가짜 시계."""
     def __init__(s):
         s.dir = Path(tempfile.mkdtemp()); s.now = None; s.n = 0; s.box = {}; s.ig = []; s.th = []; s.replies = []; s.fail = None; s.slept = 0; s.state = lambda url: "FINISHED"
-        shutil.copy(POST, s.dir/"post.py"); shutil.copy(SRC/"schedule.json", s.dir)
-        for p in (SRC/"posts").glob("*/post.json"):
-            d = s.dir/"posts"/p.parent.name; d.mkdir(parents=True); shutil.copy(p, d)
+        shutil.copy(POST, s.dir/"post.py")
+        s.plan({"2026-12-31": 2, **{f"2027-01-{i:02}": i + 2 for i in range(1, 9)}})
+    def plan(s, sched):
+        """실제 일정이 바뀌어도 검사가 안 흔들리게 가짜 일정·글을 쓴다."""
+        shutil.rmtree(s.dir/"posts", ignore_errors=True)
+        (s.dir/"schedule.json").write_text(json.dumps({"_설명": "가짜", **sched}))
+        for day, n in sched.items():
+            d = s.dir/"posts"/day; d.mkdir(parents=True)
+            post = {"episode": n, "threads": {"main": f"본글 {n}화", "replies": [f"{n}화 답글 {i}" for i in range(4)] if n else []}}
+            if n: post["ig_caption"] = f"캡션 {n}화"
+            (d/"post.json").write_text(json.dumps(post))
             for i in (1, 2): (d/f"{i:02}.jpg").write_bytes(b"x")
     def urlopen(s, req, timeout=None):
         url = req.full_url; path = urllib.parse.urlparse(url).path; m = req.get_method()
@@ -58,7 +66,7 @@ class World:
         s.out = out.getvalue(); return code
     def eps(s, ch):
         """올라간 글이 몇 화인지"""
-        key = {"ig": lambda p: p["ig_caption"], "th": lambda p: p["threads"]["main"]}[ch]
+        key = {"ig": lambda p: p.get("ig_caption"), "th": lambda p: p["threads"]["main"]}[ch]
         by = {key(p): p["episode"] for p in (json.loads(f.read_text()) for f in (s.dir/"posts").glob("*/post.json"))}
         return [by[c] for _, c in getattr(s, ch)]
 
@@ -117,6 +125,18 @@ class T(unittest.TestCase):
     def test_계속_ERROR면_실패로_끝남(s):
         s.w.state = lambda url: "ERROR"
         s.assertEqual(s.w.run("2027-01-01 21:05"), 1); s.both([])
+    def test_소개글은_스레드에만_1화보다_먼저_같은_밤에(s):
+        s.w.plan({"2026-12-31": 0, "2027-01-01": 1, "2027-01-02": 2, "_2027-01-03": 3})
+        s.w.run("2027-01-01 21:05"); s.w.run("2027-01-01 22:00")
+        s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1], [0, 1]))
+        s.w.run("2027-01-02 21:05"); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1, 2], [0, 1, 2]))
+        for d in ("03", "04"): s.w.run(f"2027-01-{d} 21:05")     # _ 붙은 3화는 확인 전이라 안 올라감
+        s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1, 2], [0, 1, 2]))
+    def test_소개글이_실패하면_1화를_먼저_올리지_않음(s):
+        s.w.plan({"2026-12-31": 0, "2027-01-01": 1})
+        s.w.fail = lambda m, url, q: m == "POST" and "threads" in url
+        s.assertEqual(s.w.run("2027-01-01 21:05"), 1); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1], []))
+        s.w.fail = None; s.w.run("2027-01-01 21:40"); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1], [0, 1]))
     def test_스위치가_꺼져_있으면_안_올림(s):
         s.w.run("2026-12-31 21:05", on=False); s.both([]); s.assertEqual(s.w.n, 0)
     def test_시험_모드는_읽기만(s):

@@ -13,7 +13,13 @@ def caption(n):
     body = re.split(r"^사실 확인", body, flags=re.M)[0]
     return body.strip()
 
+# 완성본이 «n화/완성» 01~이 아닌 것만 적는다. 0은 스레드 소개글.
+PICS = {0: [B/"스레드 소개"/x for x in ("표지 시안/표지_C.jpg", "소개_02.jpg", "소개_03.jpg")],
+        1: sorted((B/"1화/강아지판/완성8판").glob("[0-9][0-9].jpg"))}
+
 def threads(n):
+    if n == 0:   # 0번 칸에는 비평 메모도 있어서 «본글»만 뗀다
+        return {"main": re.search(r"^## 0\..*?^### 본글[^\n]*\n(.*?)(?=^##)", TH, re.S | re.M).group(1).strip(), "replies": []}
     m = re.search(rf"^## {n}화\n(.*?)(?=^## |\Z)", TH, re.S | re.M)
     parts = re.split(r"^### [^\n]*\n", m.group(1), flags=re.M)[1:]
     parts = [p.strip() for p in parts if p.strip()]
@@ -22,12 +28,11 @@ def threads(n):
 if OUT.exists(): shutil.rmtree(OUT)
 for day, n in sched.items():
     d = OUT/day; d.mkdir(parents=True)
-    src = B/f"{n}화/완성"
-    imgs = sorted(src.glob("[0-9][0-9].jpg"))
-    assert 2 <= len(imgs) <= 10, (n, len(imgs))
-    for p in imgs: shutil.copy(p, d/p.name)
-    cap = caption(n); th = threads(n)
+    imgs = PICS.get(n) or sorted((B/f"{n}화/완성").glob("[0-9][0-9].jpg"))
+    assert 2 <= len(imgs) <= 20, (n, len(imgs))   # 인스타·스레드 API 둘 다 한 글에 20장까지(2027-01-01 메타 문서)
+    for i, p in enumerate(imgs, 1): shutil.copy(p, d/f"{i:02}.jpg")
+    cap = caption(n) if n else ""; th = threads(n)
     assert len(cap) <= 2200 and cap.count("#") <= 30, n
     assert all(len(x) <= 500 for x in [th["main"], *th["replies"]]), n
-    (d/"post.json").write_text(json.dumps({"episode": n, "ig_caption": cap, "threads": th}, ensure_ascii=False, indent=1))
+    (d/"post.json").write_text(json.dumps({"episode": n, **({"ig_caption": cap} if n else {}), "threads": th}, ensure_ascii=False, indent=1))
     print(day, f"{n}화", len(imgs), "장", len(cap), "자", "답글", len(th["replies"]))

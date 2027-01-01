@@ -96,10 +96,12 @@ def log_of(n): return ROOT/"posted"/f"{n}화.json"
 def load(n): return json.loads(log_of(n).read_text()) if log_of(n).exists() else {}
 
 def pick(ch, tonight):
-    """이 채널에서 오늘 밤 올릴 (날짜, 화). 없으면 None. 채널마다 따로 세서 한쪽이 고장나도 다른 쪽은 간다."""
+    """이 채널에서 오늘 밤 올릴 (날짜, 화). 없으면 None. 채널마다 따로 세서 한쪽이 고장나도 다른 쪽은 간다.
+    0은 스레드 소개글: 인스타에는 없고, 하룻밤 한 화에 안 들어가서 같은 밤에 1화가 이어진다."""
     eps = sorted((d, n) for d, n in json.loads((ROOT/"schedule.json").read_text()).items() if not d.startswith("_"))
+    eps = [(d, n) for d, n in eps if {"instagram": "ig_caption", "threads": "threads"}[ch] in content(d)[0]]
     recs = {n: load(n).get(ch, {}) for _, n in eps}
-    if any(r.get("done") and r.get("night") == tonight for r in recs.values()): return None
+    if any(n and r.get("done") and r.get("night") == tonight for n, r in recs.items()): return None
     return next(((d, n) for d, n in eps if d <= tonight and not recs[n].get("done")), None)
 
 def content(d):
@@ -110,14 +112,16 @@ def live():
     t = now(); tonight = t.strftime("%Y-%m-%d"); failed = False
     if t.hour < OPEN_HOUR: print(f"{t:%m/%d %H:%M} 밤 9시~자정이 아니라 안 올림"); return 0
     for ch, (name, send) in CHANNELS.items():
-        got = pick(ch, tonight)
-        if not got: print(name, "오늘 밤 올릴 것 없음"); continue
-        d, n = got; post, urls = content(d); log = load(n); rec = log.setdefault(ch, {})
-        def save():
-            rec["night"] = tonight; log_of(n).parent.mkdir(exist_ok=True)
-            log_of(n).write_text(json.dumps(log, ensure_ascii=False, indent=1))
-        try: send(urls, post, rec, save); print(f"{name} {n}화 끝", rec["id"])
-        except (Exception, SystemExit) as e: failed = True; print(f"{name} {n}화 실패: {e}")
+        n = 0
+        while n == 0:   # 소개글(0)을 올렸으면 1화까지 이어서
+            got = pick(ch, tonight)
+            if not got: print(name, "오늘 밤 올릴 것 없음"); break
+            d, n = got; post, urls = content(d); log = load(n); rec = log.setdefault(ch, {})
+            def save():
+                rec["night"] = tonight; log_of(n).parent.mkdir(exist_ok=True)
+                log_of(n).write_text(json.dumps(log, ensure_ascii=False, indent=1))
+            try: send(urls, post, rec, save); print(f"{name} {n}화 끝", rec["id"])
+            except (Exception, SystemExit) as e: failed = True; print(f"{name} {n}화 실패: {e}"); break
     return 1 if failed else 0
 
 def check():
@@ -127,7 +131,7 @@ def check():
         got = pick(ch, tonight)
         if not got: print(name, "오늘 밤 올릴 것 없음"); continue
         post, urls = content(got[0])
-        print(f"{name} 다음 차례 {got[1]}화 · 사진 {len(urls)}장 · 캡션 {len(post['ig_caption'])}자 · 스레드 답글 {len(post['threads']['replies'])}개")
+        print(f"{name} 다음 차례 {got[1]}화 · 사진 {len(urls)}장 · 캡션 {len(post.get('ig_caption', ''))}자 · 스레드 답글 {len(post['threads']['replies'])}개")
         try: print("  사진 주소:", urllib.request.urlopen(urllib.request.Request(urls[0], method="HEAD"), timeout=20).status)
         except Exception as e: print("  사진 주소 아직 안 열림:", urls[0], e)
     bad = False
