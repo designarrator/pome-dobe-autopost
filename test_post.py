@@ -132,6 +132,16 @@ class T(unittest.TestCase):
         s.w.run("2027-01-02 21:05"); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1, 2], [0, 1, 2]))
         for d in ("03", "04"): s.w.run(f"2027-01-{d} 21:05")     # _ 붙은 3화는 확인 전이라 안 올라감
         s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1, 2], [0, 1, 2]))
+    def test_인스타_소개글은_나중에_넣으면_다음_밤에_2화_앞으로(s):
+        s.w.plan({"2026-12-31": 0, "2027-01-01": 1, "2027-01-02": 2, "2027-01-03": 3})
+        s.w.run("2027-01-01 21:05"); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1], [0, 1]))
+        f = s.w.dir/"posts/2026-12-31/post.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "ig_caption": "캡션 소개"}))
+        for t in ("01-01 22:00", "01-01 23:50", "01-02 04:00"): s.w.run(f"2027-{t}")     # 1화가 나간 밤에는 안 나감
+        s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1], [0, 1]))
+        for t in ("21:05", "21:40"): s.w.run(f"2027-01-02 {t}")
+        s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1, 0, 2], [0, 1, 2]))
+        s.w.run("2027-01-03 21:05"); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1, 0, 2, 3], [0, 1, 2, 3]))
     def test_소개글이_실패하면_1화를_먼저_올리지_않음(s):
         s.w.plan({"2026-12-31": 0, "2027-01-01": 1})
         s.w.fail = lambda m, url, q: m == "POST" and "threads" in url

@@ -97,7 +97,8 @@ def load(n): return json.loads(log_of(n).read_text()) if log_of(n).exists() else
 
 def pick(ch, tonight):
     """이 채널에서 오늘 밤 올릴 (날짜, 화). 없으면 None. 채널마다 따로 세서 한쪽이 고장나도 다른 쪽은 간다.
-    0은 스레드 소개글: 인스타에는 없고, 하룻밤 한 화에 안 들어가서 같은 밤에 1화가 이어진다."""
+    0은 소개글: 하룻밤 한 화에 안 들어가서 같은 밤에 다음 화가 이어진다.
+    스레드는 1화 앞(1/1), 인스타는 2화 앞(1/2 다혜 Go)에 올린다."""
     eps = sorted((d, n) for d, n in json.loads((ROOT/"schedule.json").read_text()).items() if not d.startswith("_"))
     eps = [(d, n) for d, n in eps if {"instagram": "ig_caption", "threads": "threads"}[ch] in content(d)[0]]
     recs = {n: load(n).get(ch, {}) for _, n in eps}
@@ -113,7 +114,7 @@ def live():
     if t.hour < OPEN_HOUR: print(f"{t:%m/%d %H:%M} 밤 9시~자정이 아니라 안 올림"); return 0
     for ch, (name, send) in CHANNELS.items():
         n = 0
-        while n == 0:   # 소개글(0)을 올렸으면 1화까지 이어서
+        while n == 0:   # 소개글(0)을 올렸으면 다음 화까지 이어서
             got = pick(ch, tonight)
             if not got: print(name, "오늘 밤 올릴 것 없음"); break
             d, n = got; post, urls = content(d); log = load(n); rec = log.setdefault(ch, {})
