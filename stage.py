@@ -35,5 +35,12 @@ for day, n in sched.items():
     cap = caption(n); th = threads(n)
     assert len(cap) <= 2200 and cap.count("#") <= 30, n
     assert all(len(x) <= 500 for x in [th["main"], *th["replies"]]), n
-    (d/"post.json").write_text(json.dumps({"episode": n, "ig_caption": cap, "threads": th}, ensure_ascii=False, indent=1))
-    print(day, f"{n}화", len(imgs), "장", len(cap), "자", "답글", len(th["replies"]))
+    post = {"episode": n, "ig_caption": cap, "threads": th}
+    # «n화/릴스/올리기.json»이 있으면 인스타는 릴스로, 없으면 사진 묶음으로 올린다. 스레드는 늘 사진.
+    # {"video": "ep2_reel.mp4", "audio_id": "…", "song": "노래 제목", "cover_ms": 표지로 쓸 순간}
+    reel = B/f"{n}화/릴스/올리기.json"
+    if reel.exists():
+        post["reel"] = r = json.loads(reel.read_text()); assert r["audio_id"].isdigit() and r["cover_ms"] >= 0, n
+        shutil.copy(reel.parent/r.pop("video"), d/"reel.mp4")
+    (d/"post.json").write_text(json.dumps(post, ensure_ascii=False, indent=1))
+    print(day, f"{n}화", "릴스+" if reel.exists() else "", len(imgs), "장", len(cap), "자", "답글", len(th["replies"]))

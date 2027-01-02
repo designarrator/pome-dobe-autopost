@@ -147,6 +147,27 @@ class T(unittest.TestCase):
         s.w.fail = lambda m, url, q: m == "POST" and "threads" in url
         s.assertEqual(s.w.run("2027-01-01 21:05"), 1); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1], []))
         s.w.fail = None; s.w.run("2027-01-01 21:40"); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([1], [0, 1]))
+    def reel(s, day="2026-12-31"):
+        f = s.w.dir/"posts"/day/"post.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "reel": {"audio_id": "123", "song": "가짜 노래", "cover_ms": 2500}}))
+    def test_릴스로_정한_화는_인스타만_릴스_스레드는_사진(s):
+        s.reel(); s.assertEqual(s.w.run("2026-12-31 21:05"), 0); s.both([2])
+        ig = [q for q in s.w.box.values() if "caption" in q]; s.assertEqual(len(ig), 1); q = ig[0]
+        s.assertEqual((q["media_type"], q["thumb_offset"], q["caption"]), ("REELS", "2500", "캡션 2화"))
+        s.assertTrue(q["video_url"].endswith("/posts/2026-12-31/reel.mp4"))
+        s.assertEqual(json.loads(q["audio_configuration"]), {"audio_id": "123", "audio_volume": 100, "video_volume": 0})
+        s.assertEqual([x["media_type"] for x in s.w.box.values() if "text" in x and "reply_to_id" not in x], ["CAROUSEL"])
+        s.w.run("2026-12-31 21:40"); s.both([2])                                  # 같은 밤에 두 번 안 올림
+        s.w.run("2027-01-01 21:05"); s.both([2, 3])                               # 다음 화는 사진 그대로
+        s.assertEqual([x["media_type"] for x in s.w.box.values() if "caption" in x], ["REELS", "CAROUSEL"])
+    def test_릴스_기록을_잃어도_두_번_안_올림(s):
+        s.reel(); s.w.run("2026-12-31 21:05"); shutil.rmtree(s.w.dir/"posted"); s.w.run("2026-12-31 21:40"); s.both([2])
+    def test_노래가_안_붙으면_사진으로_안_바꾸고_실패_다음_실행이_다시(s):
+        s.reel(); s.w.fail = lambda m, url, q: "audio_configuration" in q
+        s.assertEqual(s.w.run("2026-12-31 21:05"), 1); s.assertEqual((s.w.eps("ig"), s.w.eps("th")), ([], [2]))
+        s.w.fail = None; s.assertEqual(s.w.run("2026-12-31 21:25"), 0); s.both([2])
+    def test_릴스_시험_모드는_읽기만(s):
+        s.reel(); s.w.run("2026-12-31 21:05", "--check"); s.assertEqual(s.w.n, 0); s.assertIn("릴스로 올림 · 노래 가짜 노래", s.w.out)
     def test_스위치가_꺼져_있으면_안_올림(s):
         s.w.run("2026-12-31 21:05", on=False); s.both([]); s.assertEqual(s.w.n, 0)
     def test_시험_모드는_읽기만(s):

@@ -63,12 +63,19 @@ def post_instagram(urls, post, rec, save):
     t = os.environ["IG_TOKEN"]; u = ig_user(t)
     rec["id"] = find(ig_recent(u, t), "caption", post["ig_caption"])
     if rec["id"]: rec["done"] = True; save(); print("인스타에 이미 있음, 안 올림"); return
-    kids = [call("POST", f"{IG}/{u}/media", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
-    for k in kids: wait(IG, k, t, "status_code")
-    c = call("POST", f"{IG}/{u}/media", media_type="CAROUSEL", children=",".join(kids), caption=post["ig_caption"], access_token=t)["id"]
+    if post.get("reel"):   # 릴스: 영상에는 소리가 없고 노래는 인스타가 붙인다. 노래가 안 붙으면 사진으로 바꾸지 않고 실패로 끝낸다.
+        r = post["reel"]
+        c = call("POST", f"{IG}/{u}/media", media_type="REELS", video_url=r["url"], caption=post["ig_caption"], share_to_feed="true",
+                 thumb_offset=r["cover_ms"], audio_configuration=json.dumps({"audio_id": r["audio_id"], "audio_volume": 100, "video_volume": 0}), access_token=t)["id"]
+    else: c = carousel(u, t, urls, post["ig_caption"])
     wait(IG, c, t, "status_code")
     rec["id"] = call("POST", f"{IG}/{u}/media_publish", creation_id=c, access_token=t)["id"]
     rec["done"] = True; save()
+
+def carousel(u, t, urls, caption):
+    kids = [call("POST", f"{IG}/{u}/media", image_url=x, is_carousel_item="true", access_token=t)["id"] for x in urls]
+    for k in kids: wait(IG, k, t, "status_code")
+    return call("POST", f"{IG}/{u}/media", media_type="CAROUSEL", children=",".join(kids), caption=caption, access_token=t)["id"]
 
 def post_threads(urls, post, rec, save):
     t = os.environ["THREADS_TOKEN"]; th = post["threads"]
@@ -107,6 +114,7 @@ def pick(ch, tonight):
 
 def content(d):
     post = json.loads((ROOT/"posts"/d/"post.json").read_text())
+    if post.get("reel"): post["reel"]["url"] = f"{IMG_BASE}/{d}/reel.mp4"
     return post, [f"{IMG_BASE}/{d}/{p.name}" for p in sorted((ROOT/"posts"/d).glob("[0-9][0-9].jpg"))]
 
 def live():
@@ -135,6 +143,10 @@ def check():
         print(f"{name} 다음 차례 {got[1]}화 · 사진 {len(urls)}장 · 캡션 {len(post.get('ig_caption', ''))}자 · 스레드 답글 {len(post['threads']['replies'])}개")
         try: print("  사진 주소:", urllib.request.urlopen(urllib.request.Request(urls[0], method="HEAD"), timeout=20).status)
         except Exception as e: print("  사진 주소 아직 안 열림:", urls[0], e)
+        if ch == "instagram" and post.get("reel"):
+            r = post["reel"]; print("  릴스로 올림 · 노래", r.get("song"), r["audio_id"])
+            try: print("  영상 주소:", urllib.request.urlopen(urllib.request.Request(r["url"], method="HEAD"), timeout=20).status)
+            except Exception as e: print("  영상 주소 아직 안 열림:", r["url"], e)
     bad = False
     for key, name, read in (("IG_TOKEN", "인스타", lambda t: ig_recent(ig_user(t), t)), ("THREADS_TOKEN", "스레드", th_recent)):
         if not os.environ.get(key): print(name, "토큰 없음"); continue
